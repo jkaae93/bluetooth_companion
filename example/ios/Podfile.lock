@@ -19,7 +19,7 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/integration_test/ios"
 
 SPEC CHECKSUMS:
-  bluetooth_companion: 1e1e42cfcf82b860a746c866e89ff9b5ecca0184
+  bluetooth_companion: 13f723a0c980f3df228e841b815afaa992bebd7f
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
   integration_test: 4a889634ef21a45d28d50d622cf412dc6d9f586e
 

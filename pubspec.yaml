@@ -1,6 +1,13 @@
 name: bluetooth_companion
-description: Native Android and iOS BLE central and Android companion device plugin.
+description: Flutter plugin for BLE scanning, GATT connections and notifications on Android and iOS, with Android companion device association.
 version: 0.0.1
+repository: https://github.com/jkaae93/bluetooth_companion
+issue_tracker: https://github.com/jkaae93/bluetooth_companion/issues
+topics:
+  - bluetooth
+  - ble
+  - gatt
+  - companion-device
 environment:
   sdk: ^3.11.4
   flutter: '>=3.41.6'

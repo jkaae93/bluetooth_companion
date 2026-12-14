@@ -1,6 +1,6 @@
 # Bluetooth Companion
 
-[English](README.md) | [한국어](README.ko.md)
+[English](README.md) | [한국어](https://github.com/jkaae93/bluetooth_companion/blob/main/README.ko.md)
 
 A Flutter plugin for Bluetooth Low Energy (BLE) central operations, implemented with native Android Bluetooth and iOS Core Bluetooth APIs. Android also provides CompanionDeviceManager (CDM) association and presence observation.
 
@@ -20,12 +20,11 @@ Android and iOS are the supported platforms. BLE operations use Android Bluetoot
 
 ## Installation and platform setup
 
-Add the package to your app's `pubspec.yaml` after it is published. For local development use a path dependency:
+Add the plugin to your app’s `pubspec.yaml`.
 
 ```yaml
 dependencies:
-  bluetooth_companion:
-    path: ../bluetooth-companion
+  bluetooth_companion: ^0.0.1
 ```
 
 The Android plugin manifest declares Bluetooth scan/connect, legacy location, companion presence and boot permissions. Call `requestPermissions()` before scanning or connecting. Android 11 and earlier require Location Services for ordinary BLE scanning. The manifest sets `neverForLocation` on `BLUETOOTH_SCAN`; if the app derives location, configure the host manifest appropriately. CDM association and BLE scanning have different permission requirements.
@@ -124,9 +123,9 @@ cd example
 flutter run
 ```
 
-The example app includes scanning, connection, GATT controls and Android CDM controls. GitHub Actions is configured to run analysis, Dart tests, an Android debug build, and an iOS simulator build. These checks do not validate radio behavior on physical devices. Follow the [physical device test plan](docs/physical-device-test-plan.md) before a release.
+The example app includes scanning, connection, GATT controls and Android CDM controls. GitHub Actions is configured to run analysis, Dart tests, an Android debug build, and an iOS simulator build. These checks do not validate radio behavior on physical devices. Follow the [physical device test plan](https://github.com/jkaae93/bluetooth_companion/blob/main/docs/physical-device-test-plan.md) before a release.
 
-For an existing host app migration, use the [host app integration parity plan](docs/host-app-integration-parity-plan.md). It separates the generic BLE/CDM plugin contract from host-owned reconnect, protocol parsing, and product behavior.
+For an existing host app migration, use the [host app integration parity plan](https://github.com/jkaae93/bluetooth_companion/blob/main/docs/host-app-integration-parity-plan.md). It separates the generic BLE/CDM plugin contract from host-owned reconnect, protocol parsing, and product behavior.
 
 ### Filter scans by advertised name and service
 
