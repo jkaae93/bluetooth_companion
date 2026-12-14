@@ -35,12 +35,17 @@ public class BluetoothCompanionPlugin: NSObject, FlutterPlugin, FlutterStreamHan
   }
   public func centralManagerDidUpdateState(_ central: CBCentralManager) { sink?(["type": "adapter", "state": state()]) }
   private func finish(_ id: String, _ value: Any? = nil) { pendingTokens.removeValue(forKey: id); pendingRead.removeValue(forKey: id); if let result = pending.removeValue(forKey: id) { result(value) } }
-  private func begin(_ id: String, _ result: @escaping FlutterResult, _ action: () -> Void) {
+  private func begin(_ id: String, _ result: @escaping FlutterResult, timeoutMs: Int = 30_000,
+                     connecting: CBPeripheral? = nil, _ action: () -> Void) {
     guard pending[id] == nil else { result(fail("BUSY", "A GATT operation is already pending for this device")); return }
     pending[id] = result
     let token = UUID(); pendingTokens[id] = token
     action()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in guard let self = self, self.pendingTokens[id] == token else { return }; self.finish(id, self.fail("TIMEOUT", "Operation timed out")) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(timeoutMs)) { [weak self, weak connecting] in
+      guard let self = self, self.pendingTokens[id] == token else { return }
+      if let peripheral = connecting { self.central.cancelPeripheralConnection(peripheral) }
+      self.finish(id, self.fail("TIMEOUT", "Operation timed out"))
+    }
   }
   private func peripheral(_ id: String) -> CBPeripheral? {
     if let p = peripherals[id] { return p }
@@ -82,7 +87,11 @@ public class BluetoothCompanionPlugin: NSObject, FlutterPlugin, FlutterStreamHan
     case "connect":
       guard let p = peripheral(id) else { result(fail("NOT_FOUND", "Peripheral not found; scan first")); return }
       if p.state == .connected { result(nil); return }
-      begin(id, result) { p.delegate = self; central.connect(p) }
+      let timeoutMs = args["timeoutMs"] as? Int ?? 30_000
+      begin(id, result, timeoutMs: timeoutMs, connecting: p) {
+        p.delegate = self
+        central.connect(p)
+      }
     case "disconnect":
       guard let p = peripheral(id) else { result(fail("NOT_FOUND", "Peripheral not found")); return }
       finish(id, fail("DISCONNECTED", "Disconnected")); central.cancelPeripheralConnection(p); result(nil)

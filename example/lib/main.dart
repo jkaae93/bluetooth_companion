@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:bluetooth_companion/bluetooth_companion.dart';
 
 void main() => runApp(const ExampleApp());
@@ -26,7 +27,18 @@ class _ExampleState extends State<Example> {
   final nameFilter = TextEditingController();
   final serviceFilter = TextEditingController();
   final deviceIdInput = TextEditingController();
+  final connectionTimeout = TextEditingController(text: '30000');
   final records = <Map<String, dynamic>>[];
+  Duration? get connectTimeout {
+    final ms = int.tryParse(connectionTimeout.text);
+    if (ms == null || ms < 1) return null;
+    // Duration stores signed 64-bit microseconds.
+    if (ms > 0x7fffffffffffffff ~/ Duration.microsecondsPerMillisecond) {
+      return null;
+    }
+    return Duration(milliseconds: ms);
+  }
+
   bool recordingNotifications = true;
   bool recordingAdvertisements = false;
   StreamSubscription<Map<String, dynamic>>? subscription;
@@ -80,6 +92,7 @@ class _ExampleState extends State<Example> {
     nameFilter.dispose();
     serviceFilter.dispose();
     deviceIdInput.dispose();
+    connectionTimeout.dispose();
     ble.dispose();
     super.dispose();
   }
@@ -247,12 +260,29 @@ class _ExampleState extends State<Example> {
               ],
             ),
           ),
+        TextField(
+          key: const Key('connection-timeout'),
+          controller: connectionTimeout,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: InputDecoration(
+            labelText: 'Connection timeout (ms)',
+            errorText: connectTimeout == null
+                ? 'Enter a valid timeout of at least 1 ms'
+                : null,
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
         for (final d in devices.values)
           ListTile(
+            enabled: connectTimeout != null,
             title: Text(d.name ?? 'Unknown'),
             subtitle: Text('${d.id}  RSSI: ${d.rssi}'),
             onTap: () => run(() async {
-              await ble.connect(d.id);
+              final timeout = connectTimeout;
+              if (timeout == null) return;
+              FocusScope.of(context).unfocus();
+              await ble.connect(d.id, timeout: timeout);
               selected = d.id;
               if (Platform.isIOS) await ble.saveDevice(d.id);
               characteristics = await ble.discoverServices(d.id);

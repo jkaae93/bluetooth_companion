@@ -55,7 +55,7 @@ Future<void> scan() async {
 
 Future<void> connectAndRead(String deviceId) async {
   await bluetooth.stopScan();
-  await bluetooth.connect(deviceId);
+  await bluetooth.connect(deviceId, timeout: const Duration(seconds: 10));
   final characteristics = await bluetooth.discoverServices(deviceId);
   final readable = characteristics.firstWhere(
     (characteristic) => characteristic.properties.contains('read'),
@@ -71,7 +71,7 @@ Future<void> cleanup() async {
 }
 ```
 
-기기 ID는 Android에서는 MAC 주소, iOS에서는 Core Bluetooth UUID이며 플랫폼 간에 공유할 수 없습니다. 특성 작업 전에 서비스 탐색을 완료해야 합니다. 호출하는 쪽에서 기기별 GATT 작업을 순차 실행해야 하며, 작업이 겹치면 `BUSY` 오류가 반환됩니다. GATT 작업의 제한 시간은 30초입니다. Android에서 GATT 시간 초과가 발생하면 다시 연결하세요.
+기기 ID는 Android에서는 MAC 주소, iOS에서는 Core Bluetooth UUID이며 플랫폼 간에 공유할 수 없습니다. 특성 작업 전에 서비스 탐색을 완료해야 합니다. 호출하는 쪽에서 기기별 GATT 작업을 순차 실행해야 하며, 작업이 겹치면 `BUSY` 오류가 반환됩니다. `connect`의 `timeout`은 기본 30초이며 1ms 이상으로 설정할 수 있습니다. 제한 시간이 지나면 연결 시도를 취소하고 코드가 `TIMEOUT`인 `PlatformException`을 반환합니다. 다른 GATT 작업의 제한 시간은 30초로 유지됩니다. Android에서 GATT 시간 초과가 발생하면 다시 연결하세요.
 
 ### 이벤트
 

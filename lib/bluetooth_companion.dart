@@ -106,8 +106,20 @@ class BluetoothCompanion {
   Future<void> stopScan() async => _call<void>('stopScan');
 
   /// Connects to a device identified by its platform-specific ID.
-  Future<void> connect(String deviceId) async =>
-      _call<void>('connect', {'deviceId': deviceId});
+  ///
+  /// [timeout] applies only to this connection attempt and defaults to 30 seconds.
+  /// It must be at least 1 ms. Expiry throws a [PlatformException] with code
+  /// `TIMEOUT` and cancels the pending connection.
+  Future<void> connect(String deviceId, {Duration? timeout}) async {
+    final timeoutMs = timeout?.inMilliseconds;
+    if (timeoutMs != null && timeoutMs < 1) {
+      throw ArgumentError.value(timeout, 'timeout', 'Must be at least 1 ms');
+    }
+    await _call<void>('connect', {
+      'deviceId': deviceId,
+      'timeoutMs': ?timeoutMs,
+    });
+  }
 
   /// Disconnects a device.
   Future<void> disconnect(String deviceId) async =>

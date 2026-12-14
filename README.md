@@ -55,7 +55,7 @@ Future<void> scan() async {
 
 Future<void> connectAndRead(String deviceId) async {
   await bluetooth.stopScan();
-  await bluetooth.connect(deviceId);
+  await bluetooth.connect(deviceId, timeout: const Duration(seconds: 10));
   final characteristics = await bluetooth.discoverServices(deviceId);
   final readable = characteristics.firstWhere(
     (characteristic) => characteristic.properties.contains('read'),
@@ -71,7 +71,7 @@ Future<void> cleanup() async {
 }
 ```
 
-Device IDs are Android MAC addresses or iOS Core Bluetooth UUIDs and cannot be exchanged between platforms. Discovery must precede characteristic operations. The caller should serialize GATT operations per device; overlapping operations return `BUSY`. GATT operations time out after 30 seconds. On Android, reconnect after a GATT timeout.
+Device IDs are Android MAC addresses or iOS Core Bluetooth UUIDs and cannot be exchanged between platforms. Discovery must precede characteristic operations. The caller should serialize GATT operations per device; overlapping operations return `BUSY`. The optional `connect` timeout defaults to 30 seconds and must be at least 1 ms. When it expires, the plugin cancels the attempt and throws a `PlatformException` with code `TIMEOUT`. Other GATT operations keep their 30-second timeout. On Android, reconnect after a GATT timeout.
 
 ### Events
 

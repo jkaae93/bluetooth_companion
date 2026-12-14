@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:bluetooth_companion_example/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,8 +10,18 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final calls = <MethodCall>[];
-  final eventController = StreamController<Object?>.broadcast();
-  StreamSubscription<Object?>? eventSubscription;
+  Future<void> emitScan() async {
+    await messenger.handlePlatformMessage(
+      events.name,
+      events.codec.encodeSuccessEnvelope({
+        'type': 'scan',
+        'id': 'device-1',
+        'name': 'Sensor',
+        'rssi': -50,
+      }),
+      null,
+    );
+  }
 
   setUp(() {
     calls.clear();
@@ -34,19 +42,13 @@ void main() {
     });
     messenger.setMockStreamHandler(
       events,
-      MockStreamHandler.inline(
-        onListen: (_, sink) {
-          eventSubscription = eventController.stream.listen(sink.success);
-        },
-        onCancel: (_) => eventSubscription?.cancel(),
-      ),
+      MockStreamHandler.inline(onListen: (_, sink) {}),
     );
   });
 
   tearDown(() async {
     messenger.setMockMethodCallHandler(methods, null);
     messenger.setMockStreamHandler(events, null);
-    await eventSubscription?.cancel();
   });
 
   testWidgets('shows scan and native operation controls', (tester) async {
@@ -71,15 +73,43 @@ void main() {
     final scan = calls.lastWhere((call) => call.method == 'startScan');
     expect(scan.arguments['localName'], 'Sensor');
 
-    eventController.add({
-      'type': 'scan',
-      'id': 'device-1',
-      'name': 'Sensor',
-      'rssi': -50,
-    });
+    await emitScan();
     await tester.pump();
     expect(find.text('Sensor'), findsWidgets);
   });
+
+  testWidgets(
+    'validates and applies the timeout when tapping a scanned device',
+    (tester) async {
+      await tester.pumpWidget(const ExampleApp());
+      await tester.pump();
+      await emitScan();
+      await tester.pumpAndSettle();
+
+      final field = find.byKey(const Key('connection-timeout'));
+      final device = find.text('Sensor');
+      expect(tester.widget<TextField>(field).controller!.text, '30000');
+      for (final input in ['', '0']) {
+        await tester.enterText(field, input);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('at least 1 ms'), findsOneWidget);
+        await tester.ensureVisible(device);
+        await tester.tap(device);
+        await tester.pumpAndSettle();
+        expect(calls.where((call) => call.method == 'connect'), isEmpty);
+      }
+
+      await tester.enterText(field, '1250');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(device);
+      await tester.tap(device);
+      await tester.pumpAndSettle();
+      expect(calls.singleWhere((call) => call.method == 'connect').arguments, {
+        'deviceId': 'device-1',
+        'timeoutMs': 1250,
+      });
+    },
+  );
 
   testWidgets('updates status when an association is removed', (tester) async {
     var associated = false;
@@ -89,7 +119,11 @@ void main() {
           associated = true;
           return {'address': 'AA:BB:CC:DD:EE:FF'};
         case 'associations':
-          return associated ? [{'address': 'AA:BB:CC:DD:EE:FF'}] : [];
+          return associated
+              ? [
+                  {'address': 'AA:BB:CC:DD:EE:FF'},
+                ]
+              : [];
         case 'disassociate':
           associated = false;
           return null;

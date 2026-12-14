@@ -56,13 +56,29 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
         override fun onScanFailed(errorCode: Int) { Log.e("BluetoothCompanion", "Scan failed: $errorCode"); emit(mapOf("type" to "error", "code" to "SCAN_FAILED", "message" to errorCode.toString())) }
     }
     private fun emit(event: Map<String, Any?>) { handler.post { sink?.success(event) } }
-    private fun finish(id: String, value: Any? = null, error: String? = null) { handler.post { pending.remove(id)?.let { if (error == null) it.success(value) else it.error("GATT_ERROR", error, null) } } }
+    private fun finish(id: String, value: Any? = null, error: String? = null) {
+        val result = pending.remove(id) ?: return
+        if (error == null) result.success(value) else result.error("GATT_ERROR", error, null)
+    }
+    private fun finishGatt(gatt: BluetoothGatt, value: Any? = null, error: String? = null) {
+        val id = gatt.device.address
+        handler.post { if (gatts[id] === gatt) finish(id, value, error) }
+    }
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             val id = gatt.device.address
-            emit(mapOf("type" to "connection", "id" to id, "state" to if (newState == BluetoothProfile.STATE_CONNECTED) "connected" else "disconnected"))
-            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) finish(id)
-            else if (newState == BluetoothProfile.STATE_DISCONNECTED) { gatts.remove(id); gatt.close(); finish(id, error = "Connection closed ($status)") }
+            handler.post {
+                // A timed-out connection can still deliver callbacks during a retry.
+                if (gatts[id] !== gatt) return@post
+                val connected = newState == BluetoothProfile.STATE_CONNECTED
+                sink?.success(mapOf("type" to "connection", "id" to id, "state" to if (connected) "connected" else "disconnected"))
+                if (connected && status == BluetoothGatt.GATT_SUCCESS) finish(id)
+                else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    gatts.remove(id)
+                    gatt.close()
+                    finish(id, error = "Connection closed ($status)")
+                }
+            }
         }
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             val list = gatt.services.flatMap { s -> s.characteristics.map { c ->
@@ -73,11 +89,11 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
                     "writeWithoutResponse".takeIf { p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 },
                     "notify".takeIf { p and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 },
                     "indicate".takeIf { p and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 })) } }
-            finish(gatt.device.address, list, if (status == 0) null else "Discovery failed ($status)")
+            finishGatt(gatt, list, if (status == 0) null else "Discovery failed ($status)")
         }
-        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) { finish(g.device.address, c.value, if (status == 0) null else "Read failed ($status)") }
-        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) { finish(g.device.address, error = if (status == 0) null else "Write failed ($status)") }
-        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) { finish(g.device.address, error = if (status == 0) null else "Notification setup failed ($status)") }
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) { finishGatt(g, c.value, if (status == 0) null else "Read failed ($status)") }
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) { finishGatt(g, error = if (status == 0) null else "Write failed ($status)") }
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) { finishGatt(g, error = if (status == 0) null else "Notification setup failed ($status)") }
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) { if (recordValues) record { store.append("notification", g.device.address, c.service.uuid.toString(), c.uuid.toString(), c.value) }; emit(mapOf("type" to "value", "id" to g.device.address, "service" to c.service.uuid.toString(), "characteristic" to c.uuid.toString(), "value" to c.value)) }
     }
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -111,11 +127,11 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
         if (requestCode != 7321) return false
         permissionResult?.success(grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }); permissionResult = null; return true
     }
-    private fun begin(id: String, result: MethodChannel.Result, action: () -> Boolean) {
+    private fun begin(id: String, result: MethodChannel.Result, timeoutMs: Long? = null, action: () -> Boolean) {
         if (pending.containsKey(id)) { result.error("BUSY", "A GATT operation is already pending for this device", null); return }
         pending[id] = result
         if (!action()) { pending.remove(id); result.error("GATT_ERROR", "Could not start GATT operation", null); return }
-        handler.postDelayed({ if (pending[id] === result) { pending.remove(id); gatts.remove(id)?.close(); result.error("TIMEOUT", "GATT operation timed out; reconnect required", null) } }, 30000)
+        handler.postDelayed({ if (pending[id] === result) { pending.remove(id); gatts.remove(id)?.close(); result.error("TIMEOUT", "GATT operation timed out; reconnect required", null) } }, timeoutMs ?: 30_000L)
     }
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         try {
@@ -129,8 +145,23 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
                 "requestPermissions" -> { val a = activity ?: throw IllegalStateException("Activity unavailable"); if (permissionResult != null) throw IllegalStateException("Permission request pending"); val missing = requiredPermissions().filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }; if (missing.isEmpty()) result.success(true) else { permissionResult = result; a.requestPermissions(missing.toTypedArray(), 7321) } }
                 "startScan" -> { val scanner = adapter?.bluetoothLeScanner ?: throw IllegalStateException("Bluetooth unavailable"); val uuid = call.argument<String>("serviceUuid")?.let { ParcelUuid(UUID.fromString(it)) }; scanner.stopScan(scan); scanLocalName = call.argument<String>("localName"); scanResultCount = 0; Log.d("BluetoothCompanion", "Starting scan: nameFilter=${scanLocalName != null}, serviceFilter=${uuid != null}, timeoutMs=${call.argument<Number>("timeoutMs")}"); val filters = if (uuid == null) emptyList() else listOf(ScanFilter.Builder().setServiceUuid(uuid).build()); scanner.startScan(filters, ScanSettings.Builder().build(), scan); scanTimeout?.let { handler.removeCallbacks(it) }; (call.argument<Number>("timeoutMs")?.toLong())?.let { ms -> val task = Runnable { try { scanner.stopScan(scan); Log.d("BluetoothCompanion", "Scan timed out: results=$scanResultCount") } catch (_: Exception) {} }; scanTimeout = task; handler.postDelayed(task, ms) }; result.success(null) }
                 "stopScan" -> { scanTimeout?.let { handler.removeCallbacks(it) }; adapter?.bluetoothLeScanner?.stopScan(scan); result.success(null) }
-                "connect" -> { if (gatts.containsKey(id)) throw IllegalStateException("Device already connected or connecting"); begin(id, result) { val g = adapter.getRemoteDevice(id).connectGatt(context, false, callback); if (g == null) false else { gatts[id] = g; true } } }
-                "disconnect" -> { val g = gatts.remove(id); g?.disconnect(); g?.close(); pending.remove(id)?.error("DISCONNECTED", "Device disconnected", null); result.success(null) }
+                "connect" -> {
+                    if (gatts.containsKey(id)) throw IllegalStateException("Device already connected or connecting")
+                    val timeoutMs = call.argument<Number>("timeoutMs")?.toLong()
+                    begin(id, result, timeoutMs) {
+                        val g = adapter.getRemoteDevice(id).connectGatt(context, false, callback)
+                        if (g == null) false else { gatts[id] = g; true }
+                    }
+                }
+                "disconnect" -> {
+                    gatts.remove(id)?.let { gatt ->
+                        gatt.disconnect()
+                        gatt.close()
+                        emit(mapOf("type" to "connection", "id" to id, "state" to "disconnected"))
+                    }
+                    pending.remove(id)?.error("DISCONNECTED", "Device disconnected", null)
+                    result.success(null)
+                }
                 "discoverServices" -> { val g = gatts[id] ?: throw IllegalStateException("Device not connected"); begin(id, result) { g.discoverServices() } }
                 "read", "write", "setNotify" -> { val g = gatts[id] ?: throw IllegalStateException("Device not connected"); val c = g.getService(UUID.fromString(call.argument<String>("service")))?.getCharacteristic(UUID.fromString(call.argument<String>("characteristic"))) ?: throw IllegalArgumentException("Characteristic not found")
                     when (call.method) {

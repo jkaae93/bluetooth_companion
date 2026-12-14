@@ -72,6 +72,34 @@ void main() {
     await emittedEvents.close();
   });
 
+  test('connection timeout is sent in milliseconds for one attempt', () async {
+    final bluetooth = BluetoothCompanion();
+    await bluetooth.connect(
+      'device-1',
+      timeout: const Duration(milliseconds: 1250),
+    );
+    expect(calls.single.method, 'connect');
+    expect(calls.single.arguments, {'deviceId': 'device-1', 'timeoutMs': 1250});
+
+    await bluetooth.connect('device-2');
+    expect(calls.last.arguments, {'deviceId': 'device-2'});
+  });
+
+  test('rejects connection timeouts below one millisecond', () async {
+    final bluetooth = BluetoothCompanion();
+    for (final timeout in const [
+      Duration(milliseconds: -1),
+      Duration.zero,
+      Duration(microseconds: 999),
+    ]) {
+      await expectLater(
+        bluetooth.connect('device-1', timeout: timeout),
+        throwsArgumentError,
+      );
+    }
+    expect(calls, isEmpty);
+  });
+
   test(
     'maps discovered BLE models and forwards scan and GATT arguments',
     () async {
