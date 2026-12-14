@@ -8,6 +8,7 @@ import android.companion.*
 import android.content.*
 import android.content.pm.PackageManager
 import android.os.*
+import android.util.Log
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.*
 import io.flutter.plugin.common.*
@@ -36,6 +37,7 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
     private var associationResult: MethodChannel.Result? = null
     private var scanTimeout: Runnable? = null
     private var scanLocalName: String? = null
+    private var scanResultCount = 0
     private lateinit var store: EventStore
     private var recordValues = false
     private var recordAdvertisements = false
@@ -43,11 +45,15 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
     private val scan = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val name = result.scanRecord?.deviceName
+            scanResultCount++
+            if (scanResultCount <= 20) {
+                Log.d("BluetoothCompanion", "Scan result #$scanResultCount: namePresent=${name != null}, serviceUuids=${result.scanRecord?.serviceUuids}, rssi=${result.rssi}")
+            }
             if (scanLocalName != null && name != scanLocalName) return
             if (recordAdvertisements) record { store.append("advertisement", result.device.address, value = result.scanRecord?.bytes, name = name, rssi = result.rssi) }
             emit(mapOf("type" to "scan", "id" to result.device.address, "name" to name, "rssi" to result.rssi))
         }
-        override fun onScanFailed(errorCode: Int) { emit(mapOf("type" to "error", "code" to "SCAN_FAILED", "message" to errorCode.toString())) }
+        override fun onScanFailed(errorCode: Int) { Log.e("BluetoothCompanion", "Scan failed: $errorCode"); emit(mapOf("type" to "error", "code" to "SCAN_FAILED", "message" to errorCode.toString())) }
     }
     private fun emit(event: Map<String, Any?>) { handler.post { sink?.success(event) } }
     private fun finish(id: String, value: Any? = null, error: String? = null) { handler.post { pending.remove(id)?.let { if (error == null) it.success(value) else it.error("GATT_ERROR", error, null) } } }
@@ -75,12 +81,13 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) { if (recordValues) record { store.append("notification", g.device.address, c.service.uuid.toString(), c.uuid.toString(), c.value) }; emit(mapOf("type" to "value", "id" to g.device.address, "service" to c.service.uuid.toString(), "characteristic" to c.uuid.toString(), "value" to c.value)) }
     }
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        Log.d("BluetoothCompanion", "Attached to engine (API ${Build.VERSION.SDK_INT})")
         context = binding.applicationContext
         store = EventStore(context)
         context.registerReceiver(adapterReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         methods = MethodChannel(binding.binaryMessenger, "bluetooth_companion/methods"); methods.setMethodCallHandler(this)
         events = EventChannel(binding.binaryMessenger, "bluetooth_companion/events"); events.setStreamHandler(this)
-        PresenceService.listener = { address, appeared -> emit(mapOf("type" to "presence", "address" to address, "appeared" to appeared)) }
+        PresenceEvents.listener = { address, appeared -> emit(mapOf("type" to "presence", "address" to address, "appeared" to appeared)) }
     }
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         try { adapter?.bluetoothLeScanner?.stopScan(scan) } catch (_: Exception) {}
@@ -91,11 +98,11 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
         permissionResult?.error("DETACHED", "Plugin detached", null); permissionResult = null
         store.close()
         context.unregisterReceiver(adapterReceiver)
-        PresenceService.listener = null; methods.setMethodCallHandler(null); events.setStreamHandler(null); sink = null
+        PresenceEvents.listener = null; methods.setMethodCallHandler(null); events.setStreamHandler(null); sink = null
     }
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { sink = events }
     override fun onCancel(arguments: Any?) { sink = null }
-    override fun onAttachedToActivity(b: ActivityPluginBinding) { binding = b; activity = b.activity; b.addActivityResultListener(this); b.addRequestPermissionsResultListener(this) }
+    override fun onAttachedToActivity(b: ActivityPluginBinding) { Log.d("BluetoothCompanion", "Attached to activity"); binding = b; activity = b.activity; b.addActivityResultListener(this); b.addRequestPermissionsResultListener(this) }
     override fun onDetachedFromActivity() { binding?.removeActivityResultListener(this); binding?.removeRequestPermissionsResultListener(this); binding = null; activity = null; associationResult?.error("NO_ACTIVITY", "Activity detached", null); associationResult = null; permissionResult?.error("NO_ACTIVITY", "Activity detached", null); permissionResult = null }
     override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
@@ -120,7 +127,7 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
                 "clearRecords" -> result.success(store.clear())
                 "adapterState" -> result.success(if (adapter == null) "unsupported" else if (adapter.isEnabled) "on" else "off")
                 "requestPermissions" -> { val a = activity ?: throw IllegalStateException("Activity unavailable"); if (permissionResult != null) throw IllegalStateException("Permission request pending"); val missing = requiredPermissions().filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }; if (missing.isEmpty()) result.success(true) else { permissionResult = result; a.requestPermissions(missing.toTypedArray(), 7321) } }
-                "startScan" -> { val scanner = adapter?.bluetoothLeScanner ?: throw IllegalStateException("Bluetooth unavailable"); val uuid = call.argument<String>("serviceUuid")?.let { ParcelUuid(UUID.fromString(it)) }; scanner.stopScan(scan); scanLocalName = call.argument<String>("localName"); val filters = if (uuid == null) emptyList() else listOf(ScanFilter.Builder().setServiceUuid(uuid).build()); scanner.startScan(filters, ScanSettings.Builder().build(), scan); scanTimeout?.let { handler.removeCallbacks(it) }; (call.argument<Number>("timeoutMs")?.toLong())?.let { ms -> val task = Runnable { try { scanner.stopScan(scan) } catch (_: Exception) {} }; scanTimeout = task; handler.postDelayed(task, ms) }; result.success(null) }
+                "startScan" -> { val scanner = adapter?.bluetoothLeScanner ?: throw IllegalStateException("Bluetooth unavailable"); val uuid = call.argument<String>("serviceUuid")?.let { ParcelUuid(UUID.fromString(it)) }; scanner.stopScan(scan); scanLocalName = call.argument<String>("localName"); scanResultCount = 0; Log.d("BluetoothCompanion", "Starting scan: nameFilter=${scanLocalName != null}, serviceFilter=${uuid != null}, timeoutMs=${call.argument<Number>("timeoutMs")}"); val filters = if (uuid == null) emptyList() else listOf(ScanFilter.Builder().setServiceUuid(uuid).build()); scanner.startScan(filters, ScanSettings.Builder().build(), scan); scanTimeout?.let { handler.removeCallbacks(it) }; (call.argument<Number>("timeoutMs")?.toLong())?.let { ms -> val task = Runnable { try { scanner.stopScan(scan); Log.d("BluetoothCompanion", "Scan timed out: results=$scanResultCount") } catch (_: Exception) {} }; scanTimeout = task; handler.postDelayed(task, ms) }; result.success(null) }
                 "stopScan" -> { scanTimeout?.let { handler.removeCallbacks(it) }; adapter?.bluetoothLeScanner?.stopScan(scan); result.success(null) }
                 "connect" -> { if (gatts.containsKey(id)) throw IllegalStateException("Device already connected or connecting"); begin(id, result) { val g = adapter.getRemoteDevice(id).connectGatt(context, false, callback); if (g == null) false else { gatts[id] = g; true } } }
                 "disconnect" -> { val g = gatts.remove(id); g?.disconnect(); g?.close(); pending.remove(id)?.error("DISCONNECTED", "Device disconnected", null); result.success(null) }
@@ -151,7 +158,7 @@ class BluetoothCompanionPlugin : FlutterPlugin, ActivityAware, MethodChannel.Met
         call.argument<String>("address")?.let { filter.setScanFilter(ScanFilter.Builder().setDeviceAddress(it).build()) }
         val request = AssociationRequest.Builder().addDeviceFilter(filter.build()).setSingleDevice(false).build()
         associationResult = result
-        val cdm = context.getSystemService(CompanionDeviceManager::class.java)
+        val cdm = act.getSystemService(CompanionDeviceManager::class.java)
         handler.postDelayed({ if (associationResult === result) { associationResult = null; result.error("TIMEOUT", "Association timed out", null) } }, 60000)
         try { cdm.associate(request, object : CompanionDeviceManager.Callback() {
             override fun onAssociationPending(sender: IntentSender) { onDeviceFound(sender) }

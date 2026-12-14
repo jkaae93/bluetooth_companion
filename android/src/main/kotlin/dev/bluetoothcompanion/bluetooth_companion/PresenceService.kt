@@ -10,17 +10,16 @@ import android.companion.ObservingDevicePresenceRequest
 import android.os.Build
 
 class PresenceService : CompanionDeviceService() {
-    companion object { var listener: ((String, Boolean) -> Unit)? = null }
     override fun onDevicePresenceEvent(event: DevicePresenceEvent) {
         val manager = getSystemService(CompanionDeviceManager::class.java)
         val address = manager.myAssociations.firstOrNull { it.id == event.associationId }?.deviceMacAddress?.toString()?.uppercase() ?: return
         when (event.event) {
-            DevicePresenceEvent.EVENT_BLE_APPEARED, DevicePresenceEvent.EVENT_BT_CONNECTED -> listener?.invoke(address, true)
-            DevicePresenceEvent.EVENT_BLE_DISAPPEARED, DevicePresenceEvent.EVENT_BT_DISCONNECTED -> listener?.invoke(address, false)
+            DevicePresenceEvent.EVENT_BLE_APPEARED, DevicePresenceEvent.EVENT_BT_CONNECTED -> PresenceEvents.listener?.invoke(address, true)
+            DevicePresenceEvent.EVENT_BLE_DISAPPEARED, DevicePresenceEvent.EVENT_BT_DISCONNECTED -> PresenceEvents.listener?.invoke(address, false)
         }
     }
-    override fun onDeviceAppeared(address: String) { listener?.invoke(address, true) }
-    override fun onDeviceDisappeared(address: String) { listener?.invoke(address, false) }
+    override fun onDeviceAppeared(address: String) { PresenceEvents.listener?.invoke(address, true) }
+    override fun onDeviceDisappeared(address: String) { PresenceEvents.listener?.invoke(address, false) }
 }
 
 class BootReceiver : BroadcastReceiver() {

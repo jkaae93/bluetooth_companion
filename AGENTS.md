@@ -27,3 +27,7 @@ Do not commit secrets, credentials, or machine-specific configuration. When conf
 ## Current implementation
 
 The Flutter plugin API is in `lib/`, Android code in `android/src/main/`, iOS code in `ios/Classes/`, tests in `test/`, and the example app in `example/`. Run `flutter pub get`, `flutter analyze`, and `flutter test` from the repository root with a Flutter SDK. Android and iOS builds additionally require their platform toolchains.
+
+## BLE test peripheral
+
+`tools/ble-peripheral/` contains a macOS CoreBluetooth peripheral for manual Android/iOS GATT testing. Run `./tools/ble-peripheral/run.sh` from the repository root; the directory's README lists its UUIDs and behavior. It requires macOS, Swift, and Bluetooth access.

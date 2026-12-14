@@ -1,10 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:bluetooth_companion/bluetooth_companion.dart';
 
-void main() => runApp(const MaterialApp(home: Example()));
+void main() => runApp(const ExampleApp());
+
+class ExampleApp extends StatelessWidget {
+  const ExampleApp({super.key});
+  @override
+  Widget build(BuildContext context) => const MaterialApp(home: Example());
+}
 
 class Example extends StatefulWidget {
   const Example({super.key});
@@ -16,6 +23,12 @@ class _ExampleState extends State<Example> {
   final ble = BluetoothCompanion();
   final devices = <String, BleDevice>{};
   final value = TextEditingController();
+  final nameFilter = TextEditingController();
+  final serviceFilter = TextEditingController();
+  final deviceIdInput = TextEditingController();
+  final records = <Map<String, dynamic>>[];
+  bool recordingNotifications = true;
+  bool recordingAdvertisements = false;
   StreamSubscription<Map<String, dynamic>>? subscription;
   List<BleCharacteristic> characteristics = [];
   List<CompanionAssociation> associations = [];
@@ -31,7 +44,18 @@ class _ExampleState extends State<Example> {
           final d = BleDevice.fromMap(e);
           devices[d.id] = d;
         }
-        status = e.toString();
+        switch (e['type']) {
+          case 'adapter':
+            status = 'Bluetooth: ${e['state']}';
+          case 'presence':
+            status = 'Presence ${e['address']}: ${e['appeared']}';
+          case 'value':
+            status = 'Value: ${e['value']}';
+          case 'error':
+            status = 'Error ${e['code']}: ${e['message']}';
+          default:
+            status = e.toString();
+        }
       });
     });
   }
@@ -44,10 +68,19 @@ class _ExampleState extends State<Example> {
     }
   }
 
+  Future<void> _configureRecording() => ble.configureRecording(
+    notifications: recordingNotifications,
+    advertisements: recordingAdvertisements,
+  );
+
   @override
   void dispose() {
     subscription?.cancel();
     value.dispose();
+    nameFilter.dispose();
+    serviceFilter.dispose();
+    deviceIdInput.dispose();
+    ble.dispose();
     super.dispose();
   }
 
@@ -57,7 +90,21 @@ class _ExampleState extends State<Example> {
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(status),
+        Text(status, key: const Key('status')),
+        TextField(
+          key: const Key('name-filter'),
+          controller: nameFilter,
+          decoration: const InputDecoration(
+            labelText: 'Advertised name (optional)',
+          ),
+        ),
+        TextField(
+          key: const Key('service-filter'),
+          controller: serviceFilter,
+          decoration: const InputDecoration(
+            labelText: 'Service UUID (optional)',
+          ),
+        ),
         Wrap(
           spacing: 8,
           children: [
@@ -70,7 +117,13 @@ class _ExampleState extends State<Example> {
             ),
             ElevatedButton(
               onPressed: () => run(
-                () => ble.startScan(timeout: const Duration(seconds: 15)),
+                () => ble.startScan(
+                  timeout: const Duration(seconds: 15),
+                  localName: nameFilter.text.isEmpty ? null : nameFilter.text,
+                  serviceUuid: serviceFilter.text.isEmpty
+                      ? null
+                      : serviceFilter.text,
+                ),
               ),
               child: const Text('Scan'),
             ),
@@ -79,6 +132,7 @@ class _ExampleState extends State<Example> {
               child: const Text('Stop'),
             ),
             ElevatedButton(
+              key: const Key('associate'),
               onPressed: () => run(() async {
                 final a = await ble.associate();
                 if (a != null) {
@@ -97,6 +151,81 @@ class _ExampleState extends State<Example> {
             ),
           ],
         ),
+        SwitchListTile(
+          title: const Text('Record notification values'),
+          value: recordingNotifications,
+          onChanged: (enabled) => run(() async {
+            recordingNotifications = enabled;
+            await _configureRecording();
+            setState(() {});
+          }),
+        ),
+        SwitchListTile(
+          title: const Text('Record advertisements'),
+          value: recordingAdvertisements,
+          onChanged: (enabled) => run(() async {
+            recordingAdvertisements = enabled;
+            await _configureRecording();
+            setState(() {});
+          }),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            ElevatedButton(
+              onPressed: () => run(() async {
+                records
+                  ..clear()
+                  ..addAll(await ble.queryRecords(limit: 100));
+                setState(() {});
+              }),
+              child: const Text('Load event records'),
+            ),
+            ElevatedButton(
+              onPressed: () => run(() async {
+                await ble.clearRecords();
+                records.clear();
+                setState(() {});
+              }),
+              child: const Text('Clear event records'),
+            ),
+          ],
+        ),
+        for (final record in records)
+          ListTile(
+            title: Text('${record['kind']} · ${record['deviceId']}'),
+            subtitle: Text(
+              'ID ${record['id']} · ${record['value'] ?? record['rssi'] ?? ''}',
+            ),
+          ),
+        if (Platform.isIOS) ...[
+          TextField(
+            key: const Key('saved-device-id'),
+            controller: deviceIdInput,
+            decoration: const InputDecoration(labelText: 'iOS peripheral UUID'),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              ElevatedButton(
+                onPressed: () => run(() => ble.saveDevice(deviceIdInput.text)),
+                child: const Text('Save device UUID'),
+              ),
+              ElevatedButton(
+                onPressed: () => run(() async {
+                  final saved = await ble.savedDevices();
+                  setState(() => status = 'Saved UUIDs: ${saved.join(', ')}');
+                }),
+                child: const Text('List saved UUIDs'),
+              ),
+              ElevatedButton(
+                onPressed: () =>
+                    run(() => ble.forgetDevice(deviceIdInput.text)),
+                child: const Text('Forget UUID'),
+              ),
+            ],
+          ),
+        ],
         for (final a in associations)
           ListTile(
             title: Text(a.address ?? '${a.id}'),
@@ -111,7 +240,7 @@ class _ExampleState extends State<Example> {
                   onPressed: () => run(() async {
                     await ble.disassociate(a);
                     associations = await ble.associations();
-                    setState(() {});
+                    setState(() => status = 'Removed: ${a.address ?? a.id}');
                   }),
                   icon: const Icon(Icons.delete),
                 ),
@@ -125,6 +254,7 @@ class _ExampleState extends State<Example> {
             onTap: () => run(() async {
               await ble.connect(d.id);
               selected = d.id;
+              if (Platform.isIOS) await ble.saveDevice(d.id);
               characteristics = await ble.discoverServices(d.id);
               setState(() {});
             }),

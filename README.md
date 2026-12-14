@@ -1,5 +1,7 @@
 # Bluetooth Companion
 
+[English](README.md) | [한국어](README.ko.md)
+
 A Flutter plugin for Bluetooth Low Energy (BLE) central operations, implemented with native Android Bluetooth and iOS Core Bluetooth APIs. Android also provides CompanionDeviceManager (CDM) association and presence observation.
 
 **Status:** Early development. The platform implementations have not yet been validated on physical devices. The API may change before a stable release.
@@ -122,7 +124,9 @@ cd example
 flutter run
 ```
 
-The example app includes scanning, connection, GATT controls and Android CDM controls. GitHub Actions is configured to run analysis, Dart tests, an Android debug build, and an iOS simulator build. These checks do not validate radio behavior on physical devices.
+The example app includes scanning, connection, GATT controls and Android CDM controls. GitHub Actions is configured to run analysis, Dart tests, an Android debug build, and an iOS simulator build. These checks do not validate radio behavior on physical devices. Follow the [physical device test plan](docs/physical-device-test-plan.md) before a release.
+
+For an existing host app migration, use the [host app integration parity plan](docs/host-app-integration-parity-plan.md). It separates the generic BLE/CDM plugin contract from host-owned reconnect, protocol parsing, and product behavior.
 
 ### Filter scans by advertised name and service
 
